@@ -5,7 +5,7 @@ import MacroRing from '../components/MacroRing'
 import MacroBar from '../components/MacroBar'
 
 function todayEST() {
-  return new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' })
 }
 
 function dateShift(isoStr, n) {
@@ -60,6 +60,16 @@ export default function CalendarView() {
   const [loadingLog, setLoadingLog] = useState(false)
   const [logError,   setLogError]   = useState(null)
 
+  // TrainingPeaks state
+  const [tpWorkout,       setTpWorkout]       = useState(null)
+  const [loadingTP,       setLoadingTP]       = useState(false)
+
+  // Calendar dot status { 'YYYY-MM-DD': 'grey'|'yellow'|'green'|'red' }
+  const [calStatus,       setCalStatus]       = useState({})
+
+  // Finish Day
+  const [finishingDay,    setFinishingDay]    = useState(false)
+
   // Training state
   const [tssInput,        setTssInput]        = useState('0')
   const [tssSource,       setTssSource]       = useState(null)
@@ -71,10 +81,6 @@ export default function CalendarView() {
   const [trainingNotes,   setTrainingNotes]   = useState('')
   const [savingNotes,     setSavingNotes]     = useState(false)
   const [notesSaved,      setNotesSaved]      = useState(false)
-  const [file,            setFile]            = useState(null)
-  const [uploading,       setUploading]       = useState(false)
-  const [uploadResult,    setUploadResult]    = useState(null)
-  const [uploadError,     setUploadError]     = useState(null)
 
   // Food state
   const [sections,        setSections]        = useState({})
@@ -89,10 +95,6 @@ export default function CalendarView() {
   const [saveLibSaving,   setSaveLibSaving]   = useState(false)
   const [saveLibError,    setSaveLibError]    = useState(null)
 
-  // Day notes
-  const [instructions,       setInstructions]       = useState('')
-  const [savingInstructions, setSavingInstructions] = useState(false)
-
   // Plan the rest of the day
   const [planInput,   setPlanInput]   = useState('')
   const [planLoading, setPlanLoading] = useState(false)
@@ -104,29 +106,50 @@ export default function CalendarView() {
     api.meals.list(userId).then(setMeals).catch(() => {})
   }, [userId])
 
+  // ── Calendar dot status (refresh on month change) ──
+  useEffect(() => {
+    api.foodLog.calendarStatus(userId, viewYear, viewMonth)
+      .then(setCalStatus)
+      .catch(() => {})
+  }, [userId, viewYear, viewMonth])
+
   // ── Full log load when date changes ──
   const loadLog = useCallback(async () => {
     setLoadingLog(true)
+    setLoadingTP(true)
     setLogError(null)
+    setTpWorkout(null)
     try {
-      const l = await api.foodLog.get(selectedDate, userId)
+      const [l, tp] = await Promise.all([
+        api.foodLog.get(selectedDate, userId),
+        api.training.getTPWorkout(selectedDate).catch(() => null),
+      ])
       setLog(l)
+      const tp_workout = tp?.found ? tp : null
+      setTpWorkout(tp_workout)
       setTssInput(String(l.tss ?? 0))
-      setTrainingNotes(l.training_notes || '')
-      setInstructions(l.special_instructions || '')
+      // Auto-populate training notes from TP if the day has no saved notes yet
+      const existingNotes = l.training_notes || ''
+      if (!existingNotes && tp_workout) {
+        const autoNotes = tp_workout.title +
+          (tp_workout.duration ? ` (${tp_workout.duration})` : '') +
+          (tp_workout.description ? `\n\n${tp_workout.description}` : '')
+        setTrainingNotes(autoNotes)
+      } else {
+        setTrainingNotes(existingNotes)
+      }
       setTssSource(null)
       setTssReasoning('')
       setTssEstimateError(null)
       setSections({})
       setEditingServings({})
-      setUploadResult(null)
-      setUploadError(null)
       setPlanResult(null)
       setPlanError(null)
     } catch (e) {
       setLogError(e.message)
     } finally {
       setLoadingLog(false)
+      setLoadingTP(false)
     }
   }, [selectedDate, userId])
 
@@ -151,7 +174,6 @@ export default function CalendarView() {
   }
 
   const handleSelectDate = (dateStr) => {
-    if (dateStr > today) return
     setSelectedDate(dateStr)
     const [y, m] = dateStr.split('-').map(Number)
     setViewYear(y)
@@ -192,30 +214,6 @@ export default function CalendarView() {
     }
   }
 
-  const handleUpload = async () => {
-    if (!file) return
-    setUploading(true)
-    setUploadResult(null)
-    setUploadError(null)
-    const formData = new FormData()
-    formData.append('file', file)
-    formData.append('log_date', selectedDate)
-    formData.append('user_id', String(userId))
-    try {
-      const result = await api.training.upload(formData)
-      setUploadResult(result)
-      if (result.tss !== null) {
-        setTssInput(String(Math.round(result.tss)))
-        setTssSource('file')
-        setTssReasoning('')
-      }
-    } catch (e) {
-      setUploadError(e.message)
-    } finally {
-      setUploading(false)
-    }
-  }
-
   const handleSaveNotes = async () => {
     setSavingNotes(true)
     setNotesSaved(false)
@@ -228,12 +226,15 @@ export default function CalendarView() {
     }
   }
 
-  const handleSaveInstructions = async () => {
-    setSavingInstructions(true)
+  const handleFinishDay = async () => {
+    setFinishingDay(true)
     try {
-      await api.foodLog.updateInstructions(selectedDate, instructions, userId)
-    } finally {
-      setSavingInstructions(false)
+      const res = await api.foodLog.finishDay(selectedDate, userId)
+      setLog(l => l ? { ...l, is_finished: res.is_finished } : l)
+      // Refresh dot status for current month
+      api.foodLog.calendarStatus(userId, viewYear, viewMonth).then(setCalStatus).catch(() => {})
+    } catch (e) {} finally {
+      setFinishingDay(false)
     }
   }
 
@@ -372,6 +373,7 @@ export default function CalendarView() {
   }
 
   // ── Derived state ──
+  const isFutureSelected = selectedDate > today
   const entries = log?.food_entries || []
   const byCategory = {}
   for (const e of entries) {
@@ -411,7 +413,7 @@ export default function CalendarView() {
   return (
     <div>
       {/* ── Row 1: Calendar (left) + Macro rings (right) ── */}
-      <div style={{ display: 'grid', gridTemplateColumns: '300px 1fr', gap: 24, marginBottom: 24, alignItems: 'start' }}>
+      <div className="grid-2 gap-24" style={{ marginBottom: 24, alignItems: 'start' }}>
 
         {/* Calendar */}
         <div className="card">
@@ -440,10 +442,9 @@ export default function CalendarView() {
               return (
                 <button
                   key={dateStr}
-                  onClick={() => !isFuture && handleSelectDate(dateStr)}
-                  disabled={isFuture}
+                  onClick={() => handleSelectDate(dateStr)}
                   style={{
-                    padding: '5px 2px',
+                    padding: '4px 2px 2px',
                     textAlign: 'center',
                     borderRadius: 4,
                     fontSize: 12,
@@ -461,11 +462,28 @@ export default function CalendarView() {
                       ? 'var(--text-muted)'
                       : 'var(--text-primary)',
                     border: isToday && !isSelected ? '1px solid var(--accent)' : '1px solid transparent',
-                    cursor: isFuture ? 'default' : 'pointer',
-                    opacity: isFuture ? 0.35 : 1,
+                    cursor: 'pointer',
+                    opacity: isFuture ? 0.6 : 1,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: 2,
                   }}
                 >
                   {parseInt(dateStr.split('-')[2])}
+                  {!isFuture && (() => {
+                    const st = calStatus[dateStr]
+                    const dotColor = st === 'green' ? '#22c55e' : st === 'red' ? '#ef4444' : st === 'yellow' ? '#eab308' : '#9ca3af'
+                    return (
+                      <span style={{
+                        display: 'block',
+                        width: 5, height: 5,
+                        borderRadius: '50%',
+                        background: dotColor,
+                        opacity: st ? 1 : 0.3,
+                      }} />
+                    )
+                  })()}
                 </button>
               )
             })}
@@ -526,6 +544,50 @@ export default function CalendarView() {
           {/* ═══ Training panel ═══ */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
 
+            {/* TrainingPeaks planned workout */}
+            {loadingTP && (
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', padding: '6px 0' }}>
+                Checking TrainingPeaks…
+              </div>
+            )}
+            {!loadingTP && tpWorkout && (
+              <div style={{
+                background: 'var(--bg-input)',
+                border: '1px solid var(--border)',
+                borderRadius: 'var(--radius-lg)',
+                padding: '12px 16px',
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span style={{ fontSize: 10, fontWeight: 700, color: 'var(--accent)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+                      TrainingPeaks
+                    </span>
+                    {tpWorkout.duration && (
+                      <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{tpWorkout.duration}</span>
+                    )}
+                  </div>
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    style={{ fontSize: 11 }}
+                    onClick={() => {
+                      const notes = tpWorkout.title +
+                        (tpWorkout.duration ? ` (${tpWorkout.duration})` : '') +
+                        (tpWorkout.description ? `\n\n${tpWorkout.description}` : '')
+                      setTrainingNotes(notes)
+                    }}
+                  >
+                    Import to log
+                  </button>
+                </div>
+                <div style={{ fontWeight: 600, fontSize: 13, marginBottom: tpWorkout.description ? 6 : 0 }}>
+                  {tpWorkout.title}
+                </div>
+                {tpWorkout.description && (
+                  <TPDescription text={tpWorkout.description} />
+                )}
+              </div>
+            )}
+
             {/* Training notes + TSS estimation */}
             <div className="card">
               <div className="card-title">Training Log</div>
@@ -581,9 +643,7 @@ export default function CalendarView() {
                     {tssReasoning}
                   </div>
                 )}
-                {tssSource === 'file' && !tssReasoning && (
-                  <div className="text-sm text-muted">↑ Auto-filled from uploaded file — edit if needed</div>
-                )}
+
                 <div className="flex gap-8 items-center">
                   <button className="btn btn-primary btn-sm" onClick={handleSaveTSS} disabled={savingTSS}>
                     {savingTSS ? 'Saving…' : 'Save TSS'}
@@ -593,101 +653,25 @@ export default function CalendarView() {
               </div>
             </div>
 
-            {/* File upload */}
-            <div className="card">
-              <div className="card-title">
-                Import File{' '}
-                <span className="text-muted" style={{ fontWeight: 400 }}>(optional)</span>
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                <input
-                  type="file"
-                  accept=".fit,.json"
-                  className="form-input"
-                  style={{ padding: '7px 12px' }}
-                  onChange={e => {
-                    setFile(e.target.files[0] || null)
-                    setUploadResult(null)
-                    setUploadError(null)
-                  }}
-                />
-                <button
-                  className="btn btn-secondary btn-sm"
-                  onClick={handleUpload}
-                  disabled={!file || uploading}
-                >
-                  {uploading ? 'Parsing…' : 'Parse File'}
-                </button>
-                {uploadError && (
-                  <div className="alert alert-danger" style={{ fontSize: 12 }}>{uploadError}</div>
-                )}
-                {uploadResult && (
-                  <div
-                    className={`alert ${uploadResult.tss !== null ? 'alert-info' : 'alert-warning'}`}
-                    style={{ fontSize: 12 }}
-                  >
-                    {uploadResult.message}
-                    {uploadResult.tss !== null && ` · TSS: ${Math.round(uploadResult.tss)}`}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Day notes */}
-            <div className="card">
-              <div className="card-title">Day Notes</div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <textarea
-                  className="form-textarea"
-                  style={{ minHeight: 56 }}
-                  value={instructions}
-                  onChange={e => setInstructions(e.target.value)}
-                  placeholder={`e.g. "race tomorrow — carb load", "traveling, limited options"`}
-                />
-                <button
-                  className="btn btn-ghost btn-sm"
-                  style={{ alignSelf: 'flex-end' }}
-                  onClick={handleSaveInstructions}
-                  disabled={savingInstructions}
-                >
-                  {savingInstructions ? 'Saving…' : 'Save Note'}
-                </button>
-              </div>
-            </div>
           </div>
 
           {/* ═══ Food panel ═══ */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 0 }}>
 
-            {/* Quick totals bar */}
-            <div className="card" style={{ padding: '10px 16px', marginBottom: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                <span style={{ fontWeight: 600, fontSize: 13 }}>
-                  {Math.round(totalConsumed.calories)} / {Math.round(log.target_calories)} kcal
-                </span>
-                <div style={{ display: 'flex', gap: 14, fontSize: 12 }}>
-                  <span>
-                    <span className="macro-protein">{Math.round(totalConsumed.protein_g)}g</span>
-                    {' '}<span className="text-muted">P</span>
-                  </span>
-                  <span>
-                    <span className="macro-carbs">{Math.round(totalConsumed.carbs_g)}g</span>
-                    {' '}<span className="text-muted">C</span>
-                  </span>
-                  <span>
-                    <span className="macro-fat">{Math.round(totalConsumed.fat_g)}g</span>
-                    {' '}<span className="text-muted">F</span>
-                  </span>
-                </div>
-                <button
-                  className="btn btn-ghost btn-sm"
-                  style={{ fontSize: 11 }}
-                  onClick={() => setShowLibrary(true)}
-                >
-                  + Library
-                </button>
-              </div>
+            {/* Food panel header row */}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}>
+              <button className="btn btn-ghost btn-sm" style={{ fontSize: 11 }} onClick={() => setShowLibrary(true)}>
+                + Library
+              </button>
             </div>
+
+            {/* Finish Day — top */}
+            {!isFutureSelected && (
+              <>
+                <FinishDayBtn isFinished={log.is_finished} loading={finishingDay} onClick={handleFinishDay} />
+                <hr style={{ border: 'none', borderTop: '1px solid var(--border)', margin: '4px 0 8px' }} />
+              </>
+            )}
 
             {/* Meal category sections */}
             {CATEGORIES.map(cat => {
@@ -932,6 +916,14 @@ export default function CalendarView() {
                 )}
               </div>
             </div>
+
+            {/* Finish Day — bottom */}
+            {!isFutureSelected && (
+              <>
+                <hr style={{ border: 'none', borderTop: '1px solid var(--border)', margin: '8px 0 4px' }} />
+                <FinishDayBtn isFinished={log.is_finished} loading={finishingDay} onClick={handleFinishDay} />
+              </>
+            )}
           </div>
         </div>
       )}
@@ -1024,6 +1016,52 @@ export default function CalendarView() {
             </div>
           </div>
         </div>
+      )}
+    </div>
+  )
+}
+
+function FinishDayBtn({ isFinished, loading, onClick }) {
+  return (
+    <div style={{ display: 'flex', justifyContent: 'center', padding: '2px 0' }}>
+      <button
+        className={`btn btn-sm ${isFinished ? 'btn-ghost' : 'btn-primary'}`}
+        onClick={onClick}
+        disabled={loading}
+        style={{ padding: '5px 18px', fontSize: 12, fontWeight: 600 }}
+      >
+        {loading ? '…' : isFinished ? '✓ Finished — Undo' : 'Finish Day'}
+      </button>
+    </div>
+  )
+}
+
+function TPDescription({ text }) {
+  const [expanded, setExpanded] = useState(false)
+  const LIMIT = 300
+  const isLong = text.length > LIMIT
+  const shown = expanded || !isLong ? text : text.slice(0, LIMIT) + '…'
+  return (
+    <div>
+      <pre style={{
+        margin: 0,
+        fontFamily: 'inherit',
+        fontSize: 12,
+        color: 'var(--text-secondary)',
+        whiteSpace: 'pre-wrap',
+        lineHeight: 1.55,
+        wordBreak: 'break-word',
+      }}>
+        {shown}
+      </pre>
+      {isLong && (
+        <button
+          className="btn btn-ghost btn-sm"
+          style={{ fontSize: 11, marginTop: 4, padding: '2px 6px' }}
+          onClick={() => setExpanded(e => !e)}
+        >
+          {expanded ? 'Show less' : 'Show more'}
+        </button>
       )}
     </div>
   )

@@ -27,7 +27,8 @@ const MULTIPLIER_LABELS = [
 
 /** Replicate backend calculation to show live preview */
 function previewTargets(form, ns, tss = 0) {
-  const weightKg = parseFloat(form.weight_lbs) * 0.453592
+  const weightLbs = parseFloat(form.weight_lbs)
+  const weightKg = weightLbs * 0.453592
   const heightCm = parseFloat(form.height_inches) * 2.54
   const age = parseInt(form.age, 10)
   if (!weightKg || !heightCm || !age) return null
@@ -55,15 +56,15 @@ function previewTargets(form, ns, tss = 0) {
         ? tdee + adjHard
         : tdee
 
-  const protein = parseFloat(ns.protein_g_per_kg) * weightKg
-  const fat     = parseFloat(ns.fat_g_per_kg_min) * weightKg
+  const protein = parseFloat(ns.protein_g_per_lb) * weightLbs
+  const fat     = parseFloat(ns.fat_g_per_lb_min) * weightLbs
   const carbs   = Math.max(0, (target - protein * 4 - fat * 9) / 4)
 
   return {
     bmr: Math.round(bmr), tdee: Math.round(tdee),
     target: Math.round(target),
     protein: Math.round(protein), carbs: Math.round(carbs), fat: Math.round(fat),
-    carbsPerKg: (carbs / weightKg).toFixed(1),
+    carbsPerLb: (carbs / weightLbs).toFixed(2),
   }
 }
 
@@ -80,8 +81,8 @@ export default function Profile() {
 
   // Nutrition settings form (separate so we can show live preview)
   const [ns, setNs] = useState({
-    protein_g_per_kg: '1.6',
-    fat_g_per_kg_min: '1.0',
+    protein_g_per_lb: '0.73',
+    fat_g_per_lb_min: '0.45',
     activity_multipliers: { ...DEFAULT_MULTIPLIERS },
     calorie_adj_rest: '-300',
     calorie_adj_hard: '150',
@@ -101,8 +102,8 @@ export default function Profile() {
         })
         const s = u.nutrition_settings || {}
         setNs({
-          protein_g_per_kg: String(s.protein_g_per_kg ?? 1.6),
-          fat_g_per_kg_min: String(s.fat_g_per_kg_min ?? 1.0),
+          protein_g_per_lb: String(s.protein_g_per_lb ?? 0.73),
+          fat_g_per_lb_min: String(s.fat_g_per_lb_min ?? 0.45),
           activity_multipliers: {
             ...DEFAULT_MULTIPLIERS,
             ...(s.activity_multipliers || {}),
@@ -136,8 +137,8 @@ export default function Profile() {
         height_inches: parseFloat(form.height_inches),
         dietary_restrictions: form.dietary_restrictions,
         nutrition_settings: {
-          protein_g_per_kg:    parseFloat(ns.protein_g_per_kg),
-          fat_g_per_kg_min:    parseFloat(ns.fat_g_per_kg_min),
+          protein_g_per_lb:    parseFloat(ns.protein_g_per_lb),
+          fat_g_per_lb_min:    parseFloat(ns.fat_g_per_lb_min),
           activity_multipliers: Object.fromEntries(
             Object.entries(ns.activity_multipliers).map(([k, v]) => [k, parseFloat(v)])
           ),
@@ -157,8 +158,8 @@ export default function Profile() {
 
   const resetNsToDefaults = () => {
     setNs({
-      protein_g_per_kg: '1.6',
-      fat_g_per_kg_min: '1.0',
+      protein_g_per_lb: '0.73',
+      fat_g_per_lb_min: '0.45',
       activity_multipliers: { ...DEFAULT_MULTIPLIERS },
       calorie_adj_rest: '-300',
       calorie_adj_hard: '150',
@@ -176,7 +177,7 @@ export default function Profile() {
   const prev75  = previewTargets(form, ns, 75)
   const prev120 = previewTargets(form, ns, 120)
 
-  const weightKg = parseFloat(form.weight_lbs) * 0.453592
+  const weightLbs = parseFloat(form.weight_lbs)
 
   return (
     <div>
@@ -253,21 +254,21 @@ export default function Profile() {
               {/* Protein & fat */}
               <div className="grid-2">
                 <div className="form-group">
-                  <label className="form-label">Protein (g/kg)</label>
-                  <input className="form-input" type="number" step="0.1" min={0.8} max={3.5}
-                    value={ns.protein_g_per_kg}
-                    onChange={e => setNs(n => ({ ...n, protein_g_per_kg: e.target.value }))} />
+                  <label className="form-label">Protein (g/lb)</label>
+                  <input className="form-input" type="number" step="0.01" min={0.3} max={1.5}
+                    value={ns.protein_g_per_lb}
+                    onChange={e => setNs(n => ({ ...n, protein_g_per_lb: e.target.value }))} />
                   <div className="text-sm text-muted" style={{ marginTop: 3 }}>
-                    = {Math.round(parseFloat(ns.protein_g_per_kg || 0) * weightKg)}g/day · default 1.6
+                    = {Math.round(parseFloat(ns.protein_g_per_lb || 0) * weightLbs)}g/day · default 0.73
                   </div>
                 </div>
                 <div className="form-group">
-                  <label className="form-label">Fat minimum (g/kg)</label>
-                  <input className="form-input" type="number" step="0.1" min={0.5} max={2.5}
-                    value={ns.fat_g_per_kg_min}
-                    onChange={e => setNs(n => ({ ...n, fat_g_per_kg_min: e.target.value }))} />
+                  <label className="form-label">Fat minimum (g/lb)</label>
+                  <input className="form-input" type="number" step="0.01" min={0.2} max={1.2}
+                    value={ns.fat_g_per_lb_min}
+                    onChange={e => setNs(n => ({ ...n, fat_g_per_lb_min: e.target.value }))} />
                   <div className="text-sm text-muted" style={{ marginTop: 3 }}>
-                    = {Math.round(parseFloat(ns.fat_g_per_kg_min || 0) * weightKg)}g/day · default 1.0
+                    = {Math.round(parseFloat(ns.fat_g_per_lb_min || 0) * weightLbs)}g/day · default 0.45
                   </div>
                 </div>
               </div>
@@ -379,7 +380,7 @@ export default function Profile() {
                   <PreviewRow
                     label="Carbs (auto-fill)"
                     value={`${prev.carbs}g`}
-                    sub={`${prev.carbsPerKg} g/kg`}
+                    sub={`${prev.carbsPerLb} g/lb`}
                     color="var(--carbs-color)"
                   />
                   <PreviewRow label="Fat (minimum)" value={`${prev.fat}g`} color="var(--fat-color)" />
@@ -393,11 +394,11 @@ export default function Profile() {
             <div className="text-sm text-secondary" style={{ lineHeight: 1.8 }}>
               <p><strong style={{ color: 'var(--text-primary)' }}>BMR:</strong> Mifflin-St Jeor (1990)</p>
               <p><strong style={{ color: 'var(--text-primary)' }}>TDEE:</strong> BMR × activity multiplier</p>
-              <p><strong style={{ color: 'var(--text-primary)' }}>Protein:</strong> ACSM/AND/DC — 1.6 g/kg default</p>
-              <p><strong style={{ color: 'var(--text-primary)' }}>Fat:</strong> Minimum 1.0 g/kg for hormone health</p>
+              <p><strong style={{ color: 'var(--text-primary)' }}>Protein:</strong> ACSM/AND/DC — 0.73 g/lb default (≈1.6 g/kg)</p>
+              <p><strong style={{ color: 'var(--text-primary)' }}>Fat:</strong> Minimum 0.45 g/lb for hormone health (≈1.0 g/kg)</p>
               <p><strong style={{ color: 'var(--text-primary)' }}>Carbs:</strong> Fills remaining calories (target − protein − fat)</p>
               <div className="divider" />
-              <p className="text-muted">Raising protein_g_per_kg reduces carbs proportionally, keeping total calories constant.</p>
+              <p className="text-muted">Raising protein_g_per_lb reduces carbs proportionally, keeping total calories constant.</p>
             </div>
           </div>
         </div>

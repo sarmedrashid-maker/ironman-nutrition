@@ -5,8 +5,8 @@ from datetime import datetime
 from database import Base
 
 DEFAULT_NUTRITION_SETTINGS = {
-    "protein_g_per_kg": 1.6,
-    "fat_g_per_kg_min": 1.0,
+    "protein_g_per_lb": 0.73,
+    "fat_g_per_lb_min": 0.45,
     "activity_multipliers": {
         "rest": 1.2,
         "easy": 1.4,
@@ -56,6 +56,11 @@ class User(Base):
         for k, v in stored.items():
             if k != "activity_multipliers":
                 merged[k] = v
+        # Migrate old g/kg keys to g/lb (backwards compat)
+        if "protein_g_per_kg" in merged and "protein_g_per_lb" not in merged:
+            merged["protein_g_per_lb"] = round(merged.pop("protein_g_per_kg") * 0.453592, 3)
+        if "fat_g_per_kg_min" in merged and "fat_g_per_lb_min" not in merged:
+            merged["fat_g_per_lb_min"] = round(merged.pop("fat_g_per_kg_min") * 0.453592, 3)
         return merged
 
     def set_nutrition_settings(self, settings: dict):
@@ -94,6 +99,7 @@ class DailyLog(Base):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     log_date = Column(Date, nullable=False)
     tss = Column(Integer, default=0)
+    is_finished = Column(Boolean, default=False)
     special_instructions = Column(Text, default="")
     training_notes = Column(Text, default="")  # free-text training context
     target_calories = Column(Float, default=0)
@@ -126,6 +132,18 @@ class FoodEntry(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
     daily_log = relationship("DailyLog", back_populates="food_entries")
+
+
+class ProgressPhoto(Base):
+    __tablename__ = "progress_photos"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    photo_date = Column(Date, nullable=False)
+    filename = Column(String, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    user = relationship("User")
 
 
 class ProgressEntry(Base):

@@ -15,8 +15,8 @@ class ActivityMultipliers(BaseModel):
 
 
 class NutritionSettings(BaseModel):
-    protein_g_per_kg:    float = 1.6
-    fat_g_per_kg_min:    float = 1.0
+    protein_g_per_lb:    float = 0.73
+    fat_g_per_lb_min:    float = 0.45
     activity_multipliers: ActivityMultipliers = ActivityMultipliers()
     calorie_adj_rest:    float = -300
     calorie_adj_hard:    float = 150
@@ -150,6 +150,7 @@ class DailyLogResponse(BaseModel):
     user_id: int
     log_date: date
     tss: int
+    is_finished: bool = False
     special_instructions: str
     training_notes: str
     target_calories: float

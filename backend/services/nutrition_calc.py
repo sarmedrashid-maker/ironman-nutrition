@@ -14,8 +14,8 @@ so increasing protein automatically decreases carbs (compensation).
 """
 
 DEFAULT_SETTINGS = {
-    "protein_g_per_kg": 1.6,
-    "fat_g_per_kg_min": 1.0,
+    "protein_g_per_lb": 0.73,
+    "fat_g_per_lb_min": 0.45,
     "activity_multipliers": {
         "rest":      1.2,
         "easy":      1.4,
@@ -76,14 +76,13 @@ def calculate_daily_targets(
     Macro allocation order:
     1. TDEE = BMR × activity_multiplier (user-adjustable per TSS bracket)
     2. Calorie target = TDEE ± adjustment (deficit on rest, surplus on hard)
-    3. Protein = protein_g_per_kg × weight_kg  (user-adjustable)
-    4. Fat = fat_g_per_kg_min × weight_kg      (user-adjustable)
+    3. Protein = protein_g_per_lb × weight_lbs  (user-adjustable)
+    4. Fat = fat_g_per_lb_min × weight_lbs      (user-adjustable)
     5. Carbs = (target_cals − protein_kcal − fat_kcal) / 4  ← fills remainder
 
     This means changing protein automatically adjusts carbs to compensate.
     """
     s = _merge_settings(nutrition_settings)
-    weight_kg = weight_lbs * 0.453592
     bracket = _get_tss_bracket(tss)
 
     bmr = calculate_bmr(weight_lbs, height_inches, age, sex)
@@ -98,12 +97,12 @@ def calculate_daily_targets(
     else:
         target_cals = tdee
 
-    # Protein (user-defined g/kg)
-    protein_g = s["protein_g_per_kg"] * weight_kg
+    # Protein (user-defined g/lb)
+    protein_g = s["protein_g_per_lb"] * weight_lbs
     protein_kcal = protein_g * 4
 
-    # Fat (minimum g/kg, fills remainder on low-carb days)
-    fat_g = s["fat_g_per_kg_min"] * weight_kg
+    # Fat (minimum g/lb, fills remainder on low-carb days)
+    fat_g = s["fat_g_per_lb_min"] * weight_lbs
     fat_kcal = fat_g * 9
 
     # Carbs fill the remaining calories (compensation happens here)

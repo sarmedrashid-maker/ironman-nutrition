@@ -7,7 +7,7 @@ import { api } from '../api'
 import { useUser } from '../contexts/UserContext'
 
 function todayISO() {
-  return new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' })
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' })
 }
 
 function addDays(isoDate, days) {
@@ -110,6 +110,8 @@ const CustomTooltip = ({ active, payload, label }) => {
   )
 }
 
+const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+
 export default function Progress() {
   const { userId } = useUser()
   const [entries, setEntries] = useState([])
@@ -125,13 +127,51 @@ export default function Progress() {
   const [saving, setSaving] = useState(false)
   const [saveMsg, setSaveMsg] = useState(null)
 
+  const [photos, setPhotos] = useState([])
+  const [photoDate, setPhotoDate] = useState(todayISO())
+  const [photoFile, setPhotoFile] = useState(null)
+  const [uploadingPhoto, setUploadingPhoto] = useState(false)
+  const [photoMsg, setPhotoMsg] = useState(null)
+  const [lightbox, setLightbox] = useState(null)
+
+  const loadPhotos = () => api.progress.listPhotos(userId).then(setPhotos).catch(() => {})
+
   const loadAll = () =>
     Promise.all([api.progress.list(userId), api.users.get(userId)]).then(([data, u]) => {
       setEntries([...data].reverse())
       setUser(u)
     })
 
-  useEffect(() => { loadAll().finally(() => setLoading(false)) }, [])
+  useEffect(() => {
+    loadAll().finally(() => setLoading(false))
+    loadPhotos()
+  }, [])
+
+  const handleUploadPhoto = async () => {
+    if (!photoFile) return
+    setUploadingPhoto(true)
+    setPhotoMsg(null)
+    const fd = new FormData()
+    fd.append('file', photoFile)
+    fd.append('photo_date', photoDate)
+    fd.append('user_id', String(userId))
+    try {
+      await api.progress.uploadPhoto(fd)
+      setPhotoMsg({ type: 'success', text: 'Photo saved!' })
+      setPhotoFile(null)
+      await loadPhotos()
+    } catch (e) {
+      setPhotoMsg({ type: 'error', text: e.message })
+    } finally {
+      setUploadingPhoto(false)
+    }
+  }
+
+  const handleDeletePhoto = async (id) => {
+    if (!confirm('Delete this photo?')) return
+    await api.progress.deletePhoto(id)
+    await loadPhotos()
+  }
 
   const handleSave = async () => {
     if (!form.weight_lbs && !form.navel_circumference_inches) {
@@ -167,6 +207,7 @@ export default function Progress() {
 
   // ── Chart data ──
   const { data: chartData, weeklyRate, weeksToGoal } = buildChartData(entries, user)
+  const photosByDate = Object.fromEntries(photos.map(p => [p.photo_date, p]))
 
   // Circumference chart data (actual only)
   const circumData = entries
@@ -237,6 +278,74 @@ export default function Progress() {
               )}
             </div>
           </div>
+
+          {/* Photo upload */}
+          <div className="card">
+            <div className="card-title">Progress Photos</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="form-group">
+                <label className="form-label">Date</label>
+                <input type="date" className="form-input" value={photoDate}
+                  onChange={e => setPhotoDate(e.target.value)} />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Photo</label>
+                <input type="file" accept="image/*" className="form-input"
+                  style={{ padding: '7px 12px' }}
+                  onChange={e => setPhotoFile(e.target.files[0] || null)} />
+              </div>
+              <button className="btn btn-primary" onClick={handleUploadPhoto}
+                disabled={!photoFile || uploadingPhoto}>
+                {uploadingPhoto ? 'Uploading…' : 'Upload Photo'}
+              </button>
+              {photoMsg && (
+                <div className={`alert ${photoMsg.type === 'error' ? 'alert-danger' : 'alert-info'}`}>
+                  {photoMsg.text}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Photo gallery */}
+          {photos.length > 0 && (
+            <div className="card">
+              <div className="card-title">Photo History ({photos.length})</div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+                {photos.map(p => (
+                  <div key={p.id} style={{ position: 'relative', aspectRatio: '1', overflow: 'hidden', borderRadius: 6, cursor: 'pointer' }}
+                    onClick={() => setLightbox(p)}>
+                    <img src={`${BASE_URL}${p.url}`} alt={p.photo_date}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0,
+                      background: 'rgba(0,0,0,0.55)', color: '#fff', fontSize: 10,
+                      padding: '2px 4px', textAlign: 'center' }}>
+                      {new Date(p.photo_date + 'T00:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Lightbox */}
+          {lightbox && (
+            <div className="modal-overlay" onClick={() => setLightbox(null)}>
+              <div className="modal" style={{ maxWidth: 600, padding: 0, overflow: 'hidden' }} onClick={e => e.stopPropagation()}>
+                <img src={`${BASE_URL}${lightbox.url}`} alt={lightbox.photo_date}
+                  style={{ width: '100%', display: 'block' }} />
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 16px' }}>
+                  <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+                    {new Date(lightbox.photo_date + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'long', day: 'numeric' })}
+                  </span>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button className="btn btn-ghost btn-sm"
+                      onClick={() => { handleDeletePhoto(lightbox.id); setLightbox(null) }}>Delete</button>
+                    <button className="btn btn-ghost btn-sm" onClick={() => setLightbox(null)}>Close</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Trend summary */}
           {entries.length >= 1 && user && (
@@ -388,7 +497,7 @@ export default function Progress() {
                       connectNulls
                     />
 
-                    {/* Actual weight — solid, dots on measured days */}
+                    {/* Actual weight — solid, camera icon on days with photos */}
                     <Line
                       type="monotone"
                       dataKey="weight"
@@ -396,10 +505,25 @@ export default function Progress() {
                       stroke="var(--cal-color)"
                       strokeWidth={2}
                       dot={(props) => {
-                        if (props.value == null) return null
+                        if (props.payload?.weight == null) return null
+                        const photo = photosByDate[props.payload?.isoDate]
+                        if (photo) {
+                          return (
+                            <g
+                              key={`dot-${props.index}`}
+                              style={{ cursor: 'pointer' }}
+                              onClick={() => setLightbox(photo)}
+                            >
+                              <circle cx={props.cx} cy={props.cy} r={11}
+                                fill="var(--bg-card)" stroke="var(--accent)" strokeWidth={1.5} />
+                              <text x={props.cx} y={props.cy} textAnchor="middle"
+                                dominantBaseline="central" fontSize={13}>📷</text>
+                            </g>
+                          )
+                        }
                         return (
                           <circle
-                            key={props.index}
+                            key={`dot-${props.index}`}
                             cx={props.cx} cy={props.cy} r={3.5}
                             fill="var(--cal-color)" stroke="none"
                           />

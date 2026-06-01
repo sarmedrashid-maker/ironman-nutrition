@@ -1,3 +1,4 @@
+import asyncio
 from datetime import date
 from fastapi import APIRouter, Depends, File, UploadFile, HTTPException, Form
 from pydantic import BaseModel
@@ -5,7 +6,7 @@ from sqlalchemy.orm import Session
 from database import get_db
 from models import User, DailyLog
 from schemas import TrainingUploadResponse
-from services import fit_parser, nutrition_calc, claude_service
+from services import fit_parser, nutrition_calc, claude_service, ical_service
 from routers.food_log import get_or_create_daily_log
 
 router = APIRouter(prefix="/training", tags=["training"])
@@ -89,3 +90,18 @@ async def upload_training_file(
         message=result["message"],
         raw_fields=result.get("raw_fields"),
     )
+
+
+@router.get("/tp-workout/{log_date}")
+async def get_tp_workout(log_date: date):
+    """Return the planned workout from TrainingPeaks for the given date."""
+    try:
+        workout = await asyncio.get_event_loop().run_in_executor(
+            None, ical_service.fetch_workout_for_date, log_date
+        )
+    except RuntimeError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+    if workout is None:
+        return {"found": False, "title": None, "description": None, "duration": None, "workout_count": 0}
+    return {"found": True, **workout}

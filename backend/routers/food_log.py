@@ -1,4 +1,5 @@
 from datetime import date
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from database import get_db
@@ -68,6 +69,57 @@ def get_or_create_daily_log(db: Session, user_id: int, log_date: date) -> DailyL
     return log
 
 
+@router.get("/calendar-status")
+def calendar_status(
+    user_id: int = 1,
+    year: int = 2026,
+    month: int = 1,
+    db: Session = Depends(get_db),
+):
+    """
+    Return dot status for each day of the given month that has a daily log.
+    Status: "grey" | "yellow" | "green" | "red"
+      grey   = no food entries, not finished
+      yellow = has entries, not finished
+      green  = finished + calories within 15% of target
+      red    = finished + calories outside 15% of target
+    """
+    from calendar import monthrange
+    _, days_in_month = monthrange(year, month)
+    month_start = date(year, month, 1)
+    month_end   = date(year, month, days_in_month)
+
+    logs = (
+        db.query(DailyLog)
+        .filter(
+            DailyLog.user_id == user_id,
+            DailyLog.log_date >= month_start,
+            DailyLog.log_date <= month_end,
+        )
+        .all()
+    )
+
+    result = {}
+    for log in logs:
+        consumed = sum(e.calories for e in log.food_entries)
+        has_entries = len(log.food_entries) > 0
+
+        if log.is_finished:
+            if log.target_calories > 0:
+                ratio = consumed / log.target_calories
+                status = "green" if 0.85 <= ratio <= 1.15 else "red"
+            else:
+                status = "green"
+        elif has_entries:
+            status = "yellow"
+        else:
+            status = "grey"
+
+        result[str(log.log_date)] = status
+
+    return result
+
+
 @router.get("/{log_date}", response_model=DailyLogResponse)
 def get_daily_log(log_date: date, user_id: int = 1, db: Session = Depends(get_db)):
     return get_or_create_daily_log(db, user_id, log_date)
@@ -121,6 +173,16 @@ def update_training_notes(
     log.training_notes = payload.notes
     db.commit()
     return {"ok": True}
+
+
+@router.post("/{log_date}/finish")
+def finish_day(log_date: date, user_id: int = 1, db: Session = Depends(get_db)):
+    """Mark a day as finished (or toggle off if already finished)."""
+    log = get_or_create_daily_log(db, user_id, log_date)
+    log.is_finished = not log.is_finished
+    db.commit()
+    db.refresh(log)
+    return {"ok": True, "is_finished": log.is_finished}
 
 
 @router.post("/parse", response_model=FoodParseResponse)
