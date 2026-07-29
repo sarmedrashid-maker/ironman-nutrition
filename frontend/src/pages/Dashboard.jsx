@@ -94,7 +94,6 @@ export default function Dashboard() {
               className="btn btn-ghost btn-sm"
               style={{ padding: '2px 8px' }}
               onClick={() => shiftDay(1)}
-              disabled={date >= todayISO()}
             >›</button>
           </div>
         </div>

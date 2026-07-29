@@ -151,7 +151,6 @@ export default function CalendarView() {
   }
 
   const handleSelectDate = (dateStr) => {
-    if (dateStr > today) return
     setSelectedDate(dateStr)
     const [y, m] = dateStr.split('-').map(Number)
     setViewYear(y)
@@ -436,12 +435,10 @@ export default function CalendarView() {
               if (!dateStr) return <div key={`e-${idx}`} />
               const isSelected = dateStr === selectedDate
               const isToday    = dateStr === today
-              const isFuture   = dateStr > today
               return (
                 <button
                   key={dateStr}
-                  onClick={() => !isFuture && handleSelectDate(dateStr)}
-                  disabled={isFuture}
+                  onClick={() => handleSelectDate(dateStr)}
                   style={{
                     padding: '5px 2px',
                     textAlign: 'center',
@@ -457,12 +454,10 @@ export default function CalendarView() {
                       ? '#fff'
                       : isToday
                       ? 'var(--accent)'
-                      : isFuture
-                      ? 'var(--text-muted)'
                       : 'var(--text-primary)',
                     border: isToday && !isSelected ? '1px solid var(--accent)' : '1px solid transparent',
-                    cursor: isFuture ? 'default' : 'pointer',
-                    opacity: isFuture ? 0.35 : 1,
+                    cursor: 'pointer',
+                    opacity: 1,
                   }}
                 >
                   {parseInt(dateStr.split('-')[2])}
